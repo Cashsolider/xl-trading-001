@@ -1,0 +1,59 @@
+name: xl-trading-001 自动化调度
+
+on:
+  workflow_dispatch: # 由 cron-job.org 精准定时触发，或手动点击运行
+
+jobs:
+  run-xl-trading:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # 允许自动提交更新 signal_history.json
+
+    steps:
+      - name: 检出代码库
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 环境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 安装依赖
+        run: |
+          pip install -r requirements.txt
+
+      - name: 执行早盘盯盘或尾盘选股
+        env:
+          EMAIL_ENABLE: ${{ secrets.EMAIL_ENABLE }}
+          EMAIL_SMTP_HOST: ${{ secrets.EMAIL_SMTP_HOST }}
+          EMAIL_SMTP_PORT: ${{ secrets.EMAIL_SMTP_PORT }}
+          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
+          EMAIL_AUTH_CODE: ${{ secrets.EMAIL_AUTH_CODE }}
+          EMAIL_RECEIVER: ${{ secrets.EMAIL_RECEIVER }}
+          TG_ENABLE: ${{ secrets.TG_ENABLE }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_PROXY: ${{ secrets.TG_PROXY }}
+          FRICTION_COST: ${{ vars.FRICTION_COST }}
+          MAX_TOP_PICKS: ${{ vars.MAX_TOP_PICKS }}
+          HARD_STOP_LOSS: ${{ vars.HARD_STOP_LOSS }}
+        run: |
+          BEIJING_HOUR=$(TZ="Asia/Shanghai" date +%H)
+          echo "当前北京时间: $(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')"
+
+          if [ "$BEIJING_HOUR" -lt 12 ]; then
+            echo "🌅 [早盘守卫] 启动 09:28~10:00 实时盯盘与封板判定..."
+            python cli.py --watch
+          else
+            echo "🎯 [尾盘选股] 执行 14:30 三条件全市场选股并存档..."
+            python cli.py --scan
+          fi
+
+      - name: 同步更新 signal_history.json
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add signal_history.json
+          git diff --cached --quiet || (git commit -m "chore: 自动同步交易信号账本 [skip ci]" && git push)
