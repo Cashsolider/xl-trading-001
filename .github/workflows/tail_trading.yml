@@ -2,6 +2,16 @@ name: xl-trading-001 自动化调度
 
 on:
   workflow_dispatch: # 由 cron-job.org 精准定时触发，或手动点击运行
+    inputs:
+      mode:
+        description: '执行模式 (auto=按时间自动, test-notify=测试推送, scan-force=盘中测试扫盘不记账)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - test-notify
+          - scan-force
 
 jobs:
   run-xl-trading:
@@ -40,10 +50,17 @@ jobs:
           MAX_TOP_PICKS: ${{ vars.MAX_TOP_PICKS }}
           HARD_STOP_LOSS: ${{ vars.HARD_STOP_LOSS }}
         run: |
+          MODE="${{ github.event.inputs.mode || 'auto' }}"
           BEIJING_HOUR=$(TZ="Asia/Shanghai" date +%H)
-          echo "当前北京时间: $(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')"
+          echo "当前北京时间: $(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S') | 模式: $MODE"
 
-          if [ "$BEIJING_HOUR" -lt 12 ]; then
+          if [ "$MODE" = "test-notify" ]; then
+            echo "🔔 [推送测试] 验证 GitHub Secrets 邮件与 Telegram 连通性..."
+            python cli.py --test-notify
+          elif [ "$MODE" = "scan-force" ]; then
+            echo "🔍 [测试扫盘] 执行一次三条件选股测试（不写入账本）..."
+            python cli.py --scan --force
+          elif [ "$BEIJING_HOUR" -lt 12 ]; then
             echo "🌅 [早盘守卫] 启动 09:28~10:00 实时盯盘与封板判定..."
             python cli.py --watch
           else
