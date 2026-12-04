@@ -144,7 +144,10 @@ class Notifier:
             lines.append(f"【精选 {idx}】 {p['name']} ({p['code']})")
             lines.append(f"• 尾盘现价: {p['price']} 元 ({p['pct_chg']:+.2f}%) | 换手率: {p['turnover']}% | 综合分: {p.get('score', '-')}")
             lines.append(f"• 总市值: {p['total_mv_yi']} 亿 | 流通市值: {p['circ_mv_yi']} 亿 | 成交额: {p['amount_yi']} 亿")
-            lines.append(f"• 买入建议: {p['suggested_buy']} 元 (14:50~14:54 尾盘买入)")
+            lines.append(
+                f"• 买入建议: {p['suggested_buy']} 元 × {p.get('suggested_shares', 0)} 股 = "
+                f"{p.get('order_amount', 0):.2f} 元 (单笔上限 {Config.MAX_ORDER_AMOUNT:g} 元)"
+            )
             lines.append(
                 f"• 纪律参考: 09:35 后跌破成本 {Config.HARD_STOP_LOSS*100:.1f}% 止损（开盘 {Config.OPEN_CRASH_STOP_LOSS*100:.1f}% 熔断）；10:00 前不封涨停即卖"
             )
@@ -180,15 +183,17 @@ class Notifier:
         cnt = stats.get("closed_count", 0)
         holding_cnt = stats.get("holding_count", 0)
         friction_pct = stats.get("friction_pct", 0.3)
+        init_cap = stats.get("initial_capital", Config.INITIAL_CAPITAL)
+        max_order = stats.get("max_order_amount", Config.MAX_ORDER_AMOUNT)
         if cnt == 0:
             return (
-                f"📈 模拟账本统计: 已闭环 0 笔 | 当前持仓 {holding_cnt} 笔 | "
-                f"配置摩擦成本 {friction_pct}%"
+                f"📈 模拟账本统计 (本金 {init_cap:,.0f} 元 | 单笔≤{max_order:,.0f} 元): "
+                f"已闭环 0 笔 | 当前持仓 {holding_cnt} 笔 | 摩擦成本 {friction_pct}%"
             )
         return (
             f"📈 模拟账本统计 (扣 {friction_pct}% 双边摩擦成本):\n"
             f"• 已闭环 {cnt} 笔 (当前持仓 {holding_cnt} 笔)\n"
             f"• 净胜率: {stats['net_win_rate']}% ({stats['net_win_count']}胜 / {stats['net_loss_count']}负)\n"
             f"• 净盈亏比: {stats['net_profit_loss_ratio']} (均赢 +{stats['avg_net_win']}% vs 均亏 -{stats['avg_net_loss']}%)\n"
-            f"• 模拟净值 (10,000 元起): {stats['net_capital']} 元 (净收益 {stats['net_return_pct']:+}% | 无摩擦 {stats['raw_capital']} 元)"
+            f"• 模拟净值 ({init_cap:,.0f} 元起 | 单笔≤{max_order:,.0f}元): {stats['net_capital']} 元 (净收益 {stats['net_return_pct']:+}% | 无摩擦 {stats['raw_capital']} 元)"
         )

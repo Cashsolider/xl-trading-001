@@ -221,6 +221,9 @@ class SignalVerifier:
             if any(s.get("id") == sig_id for s in signals):
                 continue
 
+            buy_p = float(p["suggested_buy"])
+            shares = int(p.get("suggested_shares") or (int(Config.MAX_ORDER_AMOUNT // (buy_p * 100.0)) * 100 if buy_p > 0 else 0))
+            order_amt = float(p.get("order_amount") or round(shares * buy_p, 2))
             record = {
                 "id": sig_id,
                 "strategy_name": Config.STRATEGY_NAME,
@@ -231,7 +234,9 @@ class SignalVerifier:
                 "symbol": p["symbol"],
                 "code": p["code"],
                 "name": p["name"],
-                "buy_price": p["suggested_buy"],
+                "buy_price": buy_p,
+                "order_shares": shares,
+                "order_amount": order_amt,
                 "total_mv_yi": p["total_mv_yi"],
                 "turnover": p["turnover"],
                 "pct_at_signal": p["pct_chg"],
@@ -564,18 +569,20 @@ class SignalVerifier:
         }
 
     def get_performance_summary(self) -> Dict[str, Any]:
-        """汇总闭环交易战绩（按交易日等权分仓计算组合净值，并统计胜率与盈亏比）"""
+        """汇总闭环交易战绩（基于 INITIAL_CAPITAL 本金与单笔 <= MAX_ORDER_AMOUNT 真实金额核算）"""
         signals = self.load_signals()
         closed = [s for s in signals if s.get("status") == "CLOSED"]
         holding = [s for s in signals if s.get("status") == "HOLDING"]
 
         friction = Config.FRICTION_COST
         target_samples = Config.TARGET_SAMPLES
+        init_cap = Config.INITIAL_CAPITAL
+        max_order = Config.MAX_ORDER_AMOUNT
 
         net_wins: List[float] = []
         net_losses: List[float] = []
-        daily_raw: Dict[str, List[float]] = {}
-        daily_net: Dict[str, List[float]] = {}
+        total_raw_pnl_rmb = 0.0
+        total_net_pnl_rmb = 0.0
 
         for s in closed:
             buy_p = float(s.get("buy_price") or 0.0)
@@ -588,23 +595,22 @@ class SignalVerifier:
                 raw_ratio = 0.0
 
             net_ratio = raw_ratio - friction
-            sig_date = str(s.get("signal_date") or "")
-            daily_raw.setdefault(sig_date, []).append(raw_ratio)
-            daily_net.setdefault(sig_date, []).append(net_ratio)
+            order_amt = float(s.get("order_amount") or 0.0)
+            if order_amt <= 0 and buy_p > 0:
+                lots = int(max_order // (buy_p * 100.0))
+                order_amt = round(lots * 100 * buy_p, 2)
+            order_amt = min(order_amt, max_order)
+
+            total_raw_pnl_rmb += order_amt * raw_ratio
+            total_net_pnl_rmb += order_amt * net_ratio
 
             if net_ratio > 0:
                 net_wins.append(net_ratio * 100.0)
             elif net_ratio < 0:
                 net_losses.append(abs(net_ratio * 100.0))
 
-        # 按信号日等权分仓计算组合净值，避免单日多笔串行连乘失真
-        raw_cap = 10000.0
-        net_cap = 10000.0
-        for d in sorted(daily_net.keys()):
-            d_raw = daily_raw[d]
-            d_net = daily_net[d]
-            raw_cap = round(raw_cap * (1.0 + sum(d_raw) / len(d_raw)), 2)
-            net_cap = round(net_cap * (1.0 + sum(d_net) / len(d_net)), 2)
+        raw_cap = round(init_cap + total_raw_pnl_rmb, 2)
+        net_cap = round(init_cap + total_net_pnl_rmb, 2)
 
         cnt = len(closed)
         net_win_rate = round(len(net_wins) / cnt * 100.0, 1) if cnt > 0 else 0.0
@@ -619,6 +625,8 @@ class SignalVerifier:
             "target_samples": target_samples,
             "progress_pct": round(cnt / target_samples * 100.0, 1) if target_samples > 0 else 0.0,
             "friction_pct": round(friction * 100.0, 2),
+            "initial_capital": init_cap,
+            "max_order_amount": max_order,
             "net_win_count": len(net_wins),
             "net_loss_count": len(net_losses),
             "net_win_rate": net_win_rate,
@@ -627,6 +635,6 @@ class SignalVerifier:
             "net_profit_loss_ratio": pl_ratio,
             "raw_capital": raw_cap,
             "net_capital": net_cap,
-            "raw_return_pct": round((raw_cap - 10000.0) / 10000.0 * 100.0, 2),
-            "net_return_pct": round((net_cap - 10000.0) / 10000.0 * 100.0, 2),
+            "raw_return_pct": round((raw_cap - init_cap) / init_cap * 100.0, 2) if init_cap > 0 else 0.0,
+            "net_return_pct": round((net_cap - init_cap) / init_cap * 100.0, 2) if init_cap > 0 else 0.0,
         }

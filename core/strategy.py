@@ -125,6 +125,10 @@ def filter_and_rank_candidates(
         # 综合强度评分：尾盘承接位置权重最高 + 温和涨幅 + 换手偏离5.5%惩罚
         score = round(close_pos * 40.0 + min(max(pct_chg, 0.0), 6.0) * 5.0 - abs(turnover - 5.5) * 2.0, 2)
         est_stop_loss = round(price * (1.0 + Config.HARD_STOP_LOSS), 2)
+        # 按 100 股整数倍计算单笔不超过 MAX_ORDER_AMOUNT (5000元) 的买入股数与金额
+        lots = int(Config.MAX_ORDER_AMOUNT // (price * 100.0)) if price > 0 else 0
+        suggested_shares = max(0, lots) * 100
+        order_amount = round(suggested_shares * price, 2)
 
         picks.append({
             "symbol": sym,
@@ -141,6 +145,8 @@ def filter_and_rank_candidates(
             "close_pos": round(close_pos, 2),
             "score": score,
             "suggested_buy": round(price, 2),
+            "suggested_shares": suggested_shares,
+            "order_amount": order_amount,
             "est_stop_loss": est_stop_loss,
         })
 

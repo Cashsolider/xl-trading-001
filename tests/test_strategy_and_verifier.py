@@ -73,6 +73,9 @@ def test_filter_and_rank_with_cooldown_and_trend() -> None:
         trend_stats=trend_stats,
     )
     assert [p["symbol"] for p in picks] == ["sz000001", "sh600010", "sz300100"]
+    for p in picks:
+        assert p["suggested_shares"] % 100 == 0
+        assert p["order_amount"] <= Config.MAX_ORDER_AMOUNT
 
 
 def test_morning_buffer_stop_loss_take_profit_and_expiry() -> None:
@@ -126,7 +129,8 @@ def test_multi_day_seal_high_watermark_and_equal_weight_summary(tmp_path) -> Non
 
     empty_stats = verifier.get_performance_summary()
     assert empty_stats["closed_count"] == 0
-    assert empty_stats["net_capital"] == 10000.0
+    assert empty_stats["net_capital"] == Config.INITIAL_CAPITAL
+    assert empty_stats["net_capital"] == 50000.0
 
     # 写入一笔首日 10.00 买入，第2天封涨停收 11.00，第3天以高水位 11.00 为基准触发 -4.5% (10.51) 止损
     with open(signal_file, "w", encoding="utf-8") as f:

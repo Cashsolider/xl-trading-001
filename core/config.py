@@ -65,7 +65,10 @@ class Config:
     # 综合强度排序后入选前 N 只
     MAX_TOP_PICKS: int = _env_int("MAX_TOP_PICKS", 3)
 
-    # ==================== 3. 盯盘与风控参数 ====================
+    # ==================== 3. 资金仓位、盯盘与风控参数 ====================
+    # 初始本金（默认 50,000 元）与单笔订单交易金额上限（默认 5,000 元）
+    INITIAL_CAPITAL: float = _env_float("INITIAL_CAPITAL", 50000.0)
+    MAX_ORDER_AMOUNT: float = _env_float("MAX_ORDER_AMOUNT", 5000.0)
     # 止损基准：相对买入成本（连板后抬高至 max(buy_price, prev_close)）的跌幅阈值（默认 -4.5%）
     HARD_STOP_LOSS: float = _env_float("HARD_STOP_LOSS", -0.045)
     # 开盘跳空极端熔断止损线（09:30~09:35 缓冲期内仅跌破此线才立即砍仓）
