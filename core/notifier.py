@@ -82,7 +82,7 @@ class Notifier:
 {content}
                 </div>
                 <p style="margin-top: 20px; font-size: 12px; color: #94a3b8; text-align: center;">
-                    {Config.STRATEGY_NAME} · 市值50-220亿 / 换手3-19% / 股价4-18元 · 自动监控
+                    {Config.STRATEGY_NAME} · 市值{Config.MIN_TOTAL_MV_YI:g}-{Config.MAX_TOTAL_MV_YI:g}亿 / 换手{Config.MIN_TURNOVER:g}-{Config.MAX_TURNOVER:g}% / 股价{Config.MIN_PRICE:g}-{Config.MAX_PRICE:g}元 · 自动监控
                 </p>
             </div>
         </body>
@@ -123,28 +123,31 @@ class Notifier:
         tag = Config.STRATEGY_TAG
 
         if not picks:
-            title = f"{tag} ⚠️ 14:30 尾盘选股: 今日无符合标的"
+            title = f"{tag} ⚠️ 尾盘选股: 今日空仓观望"
             content = (
-                "今日全市场（主板+创业板+科创板）未筛选出同时满足以下条件的未涨停标的：\n"
-                f"• 总市值: {Config.MIN_TOTAL_MV_YI}~{Config.MAX_TOTAL_MV_YI} 亿\n"
-                f"• 换手率: {Config.MIN_TURNOVER}%~{Config.MAX_TURNOVER}%\n"
-                f"• 股价: {Config.MIN_PRICE}~{Config.MAX_PRICE} 元"
+                f"{scan_res.get('message', '')}\n"
+                f"当前选股阈值: 总市值 {Config.MIN_TOTAL_MV_YI}~{Config.MAX_TOTAL_MV_YI} 亿 | "
+                f"换手率 {Config.MIN_TURNOVER}%~{Config.MAX_TURNOVER}% | "
+                f"股价 {Config.MIN_PRICE}~{Config.MAX_PRICE} 元 | "
+                f"涨幅 {Config.MIN_PCT_CHG}%~{Config.MAX_PCT_CHG}%"
             )
             return title, content
 
         names = " / ".join(f"{p['name']}({p['code']})" for p in picks)
-        title = f"{tag} 🎯 14:30 尾盘精选 Top {len(picks)}: {names}"
+        title = f"{tag} 🎯 尾盘精选 Top {len(picks)}: {names}"
 
         lines = [
-            f"🎯 {Config.STRATEGY_NAME} · 14:30 尾盘选股结果 (全市场共命中 {total_matched} 只，按换手率降序取 Top {len(picks)})",
+            f"🎯 {Config.STRATEGY_NAME} · 尾盘选股结果 (全市场共命中 {total_matched} 只，按量价承接综合评分取 Top {len(picks)})",
             "═" * 38,
         ]
         for idx, p in enumerate(picks, 1):
             lines.append(f"【精选 {idx}】 {p['name']} ({p['code']})")
-            lines.append(f"• 14:30 现价: {p['price']} 元 ({p['pct_chg']:+.2f}%) | 换手率: {p['turnover']}%")
+            lines.append(f"• 尾盘现价: {p['price']} 元 ({p['pct_chg']:+.2f}%) | 换手率: {p['turnover']}% | 综合分: {p.get('score', '-')}")
             lines.append(f"• 总市值: {p['total_mv_yi']} 亿 | 流通市值: {p['circ_mv_yi']} 亿 | 成交额: {p['amount_yi']} 亿")
-            lines.append(f"• 买入建议: {p['suggested_buy']} 元尾盘买入")
-            lines.append(f"• 纪律参考: 次日 09:30~10:00 跌破前收 -3% 止损；10:00 前不封涨停即卖")
+            lines.append(f"• 买入建议: {p['suggested_buy']} 元 (14:50~14:54 尾盘买入)")
+            lines.append(
+                f"• 纪律参考: 09:35 后跌破成本 {Config.HARD_STOP_LOSS*100:.1f}% 止损（开盘 {Config.OPEN_CRASH_STOP_LOSS*100:.1f}% 熔断）；10:00 前不封涨停即卖"
+            )
             lines.append("─" * 38)
 
         lines.append(Notifier.format_stats_block(stats))

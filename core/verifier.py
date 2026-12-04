@@ -56,7 +56,8 @@ def evaluate_tick_for_holding(
     返回 action: 'HOLD' | 'STOP_LOSS' | 'SELL_NOT_SEALED' | 'KEEP_SEALED'
     """
     buy_price = float(signal["buy_price"])
-    # 止损基准：严格以前一日官方收盘价为准
+    holding_days = int(signal.get("holding_days") or 1)
+    seal_dates = list(signal.get("seal_dates") or [])
     prev_close = float(quote.get("pre_close") or signal.get("last_close") or buy_price)
     price = float(quote.get("price") or 0.0)
     low = float(quote.get("low") or 0.0)
@@ -65,30 +66,34 @@ def evaluate_tick_for_holding(
     if price <= 0:
         return {"action": "HOLD", "reason": "暂无有效实时成交价"}
 
-    sl_price = calc_stop_loss_price(prev_close, Config.HARD_STOP_LOSS)
-    # 先判断开盘跳空破 -3%，再判断盘中低点/现价触及 -3%
-    if open_p > 0 and open_p <= sl_price:
-        exit_price = open_p
+    # 止损基准：首日严格以买入成本为准，连板锁利后抬高至 max(buy_price, prev_close)
+    sl_base = max(buy_price, prev_close) if (seal_dates or holding_days > 1) else buy_price
+    sl_price = calc_stop_loss_price(sl_base, Config.HARD_STOP_LOSS)
+    crash_price = calc_stop_loss_price(sl_base, Config.OPEN_CRASH_STOP_LOSS)
+
+    # 1. 开盘极端跳空熔断（<= -6% 才在 09:35 前立即止损，避免前5分钟集合竞价假摔洗盘）
+    if open_p > 0 and open_p <= crash_price:
         return {
             "action": "STOP_LOSS",
-            "exit_price": round(exit_price, 2),
+            "exit_price": round(open_p, 2),
             "prev_close": prev_close,
-            "stop_loss_price": sl_price,
-            "reason": f"早盘低开触及前收 {prev_close:.2f} 元的 -3% 止损线 ({sl_price:.2f} 元)",
+            "stop_loss_price": crash_price,
+            "reason": f"早盘极端低开触及基准 {sl_base:.2f} 元的 {Config.OPEN_CRASH_STOP_LOSS*100:.1f}% 熔断线 ({crash_price:.2f} 元)",
         }
 
-    if price <= sl_price or (low > 0 and low <= sl_price):
-        # 若实时抓取到现价已低于止损价则按现价成交，若仅日内低点曾破位则保守按止损价成交
-        exit_price = price if price <= sl_price else sl_price
-        return {
-            "action": "STOP_LOSS",
-            "exit_price": round(exit_price, 2),
-            "prev_close": prev_close,
-            "stop_loss_price": sl_price,
-            "reason": f"盘中触及前收 {prev_close:.2f} 元的 -3% 止损线 ({sl_price:.2f} 元)",
-        }
+    # 2. 09:35 后常规硬止损生效（默认 -4.5%）
+    if now_hhmm >= Config.STOP_LOSS_ACTIVE_TIME:
+        if price <= sl_price or (low > 0 and low <= sl_price):
+            exit_price = price if price <= sl_price else sl_price
+            return {
+                "action": "STOP_LOSS",
+                "exit_price": round(exit_price, 2),
+                "prev_close": prev_close,
+                "stop_loss_price": sl_price,
+                "reason": f"盘中触及基准 {sl_base:.2f} 元的 {Config.HARD_STOP_LOSS*100:.1f}% 止损线 ({sl_price:.2f} 元)",
+            }
 
-    # 到达 10:00 判定点：检查是否封死涨停
+    # 3. 到达 10:00 判定点：封死涨停继续留仓，未封死涨停即卖出
     if now_hhmm >= Config.SEAL_CHECK_TIME:
         if is_limit_up_sealed(quote):
             return {
@@ -117,34 +122,49 @@ def evaluate_tick_for_holding(
 
 def simulate_5m_next_day(
     symbol: str,
+    buy_price: float,
     prev_close: float,
     morning_5m_bars: List[Dict[str, Any]],
     day_close: float,
+    holding_days: int = 1,
+    has_sealed_before: bool = False,
     sl_pct: float = Config.HARD_STOP_LOSS,
 ) -> Dict[str, Any]:
     """
-    利用次日 09:30~10:00 的 5 分钟 K 线（前 6 根，时间 <= 10:00）回溯判定当日结果：
-    - 先检查是否触及 prev_close * (1 + sl_pct) 止损（含开盘跳空）；
+    利用次日 09:30~10:00 的 5 分钟 K 线回溯判定当日结果：
+    - 第 1 根 K 线（09:30~09:35）仅检查极端跳空熔断（-6%）；
+    - 第 2 根起检查常规止损（-4.5%）；
     - 未止损且 10:00 收盘价未达到涨停价则按 10:00 收盘价卖出；
-    - 10:00 收盘价达到涨停价则视为封板留仓（返回 KEEP_SEALED 及当天真实日线收盘价用于次日基准）。
+    - 10:00 收盘价达到涨停价则视为封板留仓。
     """
-    sl_price = calc_stop_loss_price(prev_close, sl_pct)
+    sl_base = max(buy_price, prev_close) if (has_sealed_before or holding_days > 1) else buy_price
+    sl_price = calc_stop_loss_price(sl_base, sl_pct)
+    crash_price = calc_stop_loss_price(sl_base, Config.OPEN_CRASH_STOP_LOSS)
     limit_up = calc_limit_up_price(prev_close, symbol)
 
     for idx, bar in enumerate(morning_5m_bars):
         bo = float(bar["open"])
         bl = float(bar["low"])
-        if idx == 0 and bo <= sl_price:
-            return {
-                "action": "STOP_LOSS",
-                "exit_price": round(bo, 2),
-                "reason": f"开盘跳空破前收 {prev_close:.2f} 元 -3% 止损 ({sl_price:.2f} 元)",
-            }
+        if idx == 0:
+            if bo <= crash_price:
+                return {
+                    "action": "STOP_LOSS",
+                    "exit_price": round(bo, 2),
+                    "reason": f"开盘极端跳空触及 {Config.OPEN_CRASH_STOP_LOSS*100:.1f}% 熔断线 ({crash_price:.2f} 元)",
+                }
+            if len(morning_5m_bars) == 1 and bl <= sl_price:
+                return {
+                    "action": "STOP_LOSS",
+                    "exit_price": round(sl_price, 2),
+                    "reason": f"盘中触及基准 {sl_base:.2f} 元 {sl_pct*100:.1f}% 止损线 ({sl_price:.2f} 元)",
+                }
+            continue
+
         if bl <= sl_price:
             return {
                 "action": "STOP_LOSS",
                 "exit_price": round(sl_price, 2),
-                "reason": f"早盘 5m 触及前收 {prev_close:.2f} 元 -3% 止损 ({sl_price:.2f} 元)",
+                "reason": f"早盘 5m 触及基准 {sl_base:.2f} 元 {sl_pct*100:.1f}% 止损线 ({sl_price:.2f} 元)",
             }
 
     bar_1000_close = float(morning_5m_bars[-1]["close"])
@@ -377,7 +397,7 @@ class SignalVerifier:
                     closed_items.append(dict(sig))
                     changed = True
                     if alert_callback:
-                        alert_title = f"{Config.STRATEGY_TAG} 🔴 触发-3%止损卖出: {sig['name']}({sig['code']})"
+                        alert_title = f"{Config.STRATEGY_TAG} 🔴 触发止损卖出: {sig['name']}({sig['code']})"
                         alert_body = (
                             f"标的: {sig['name']} ({sig['code']})\n"
                             f"触发时间: {now_time_str}\n"
@@ -424,7 +444,7 @@ class SignalVerifier:
                         alert_body = (
                             f"标的: {sig['name']} ({sig['code']})\n"
                             f"封板价格: {sig['last_close']} 元 | 持仓第 {sig['holding_days']} 天\n"
-                            f"说明: 下一交易日早盘将继续以今日收盘价 -3% 做止损守卫。"
+                            f"说明: 下一交易日早盘将继续以高水位基准做止损守卫。"
                         )
                         alert_callback(alert_title, alert_body)
 
@@ -495,7 +515,6 @@ class SignalVerifier:
                         morning_bars = sub[["open", "high", "low", "close"]].to_dict("records")
 
                 if not morning_bars:
-                    # 无 5m 线时使用日线近似开盘/低点判定
                     morning_bars = [{
                         "open": float(d_row["open"]),
                         "high": float(d_row["high"]),
@@ -505,9 +524,12 @@ class SignalVerifier:
 
                 res = simulate_5m_next_day(
                     symbol=symbol,
+                    buy_price=float(sig["buy_price"]),
                     prev_close=prev_close,
                     morning_5m_bars=morning_bars,
                     day_close=float(d_row["close"]),
+                    holding_days=int(sig.get("holding_days") or 1),
+                    has_sealed_before=bool(sig.get("seal_dates")),
                     sl_pct=Config.HARD_STOP_LOSS,
                 )
                 if res["action"] in ("STOP_LOSS", "SELL_NOT_SEALED"):
@@ -542,7 +564,7 @@ class SignalVerifier:
         }
 
     def get_performance_summary(self) -> Dict[str, Any]:
-        """汇总闭环交易战绩（含配置化摩擦成本净值与盈亏比）"""
+        """汇总闭环交易战绩（按交易日等权分仓计算组合净值，并统计胜率与盈亏比）"""
         signals = self.load_signals()
         closed = [s for s in signals if s.get("status") == "CLOSED"]
         holding = [s for s in signals if s.get("status") == "HOLDING"]
@@ -550,11 +572,10 @@ class SignalVerifier:
         friction = Config.FRICTION_COST
         target_samples = Config.TARGET_SAMPLES
 
-        raw_cap = 10000.0
-        net_cap = 10000.0
         net_wins: List[float] = []
         net_losses: List[float] = []
-        raw_pnls: List[float] = []
+        daily_raw: Dict[str, List[float]] = {}
+        daily_net: Dict[str, List[float]] = {}
 
         for s in closed:
             buy_p = float(s.get("buy_price") or 0.0)
@@ -567,14 +588,23 @@ class SignalVerifier:
                 raw_ratio = 0.0
 
             net_ratio = raw_ratio - friction
-            raw_cap = round(raw_cap * (1.0 + raw_ratio), 2)
-            net_cap = round(net_cap * (1.0 + net_ratio), 2)
-            raw_pnls.append(raw_ratio * 100.0)
+            sig_date = str(s.get("signal_date") or "")
+            daily_raw.setdefault(sig_date, []).append(raw_ratio)
+            daily_net.setdefault(sig_date, []).append(net_ratio)
 
             if net_ratio > 0:
                 net_wins.append(net_ratio * 100.0)
             elif net_ratio < 0:
                 net_losses.append(abs(net_ratio * 100.0))
+
+        # 按信号日等权分仓计算组合净值，避免单日多笔串行连乘失真
+        raw_cap = 10000.0
+        net_cap = 10000.0
+        for d in sorted(daily_net.keys()):
+            d_raw = daily_raw[d]
+            d_net = daily_net[d]
+            raw_cap = round(raw_cap * (1.0 + sum(d_raw) / len(d_raw)), 2)
+            net_cap = round(net_cap * (1.0 + sum(d_net) / len(d_net)), 2)
 
         cnt = len(closed)
         net_win_rate = round(len(net_wins) / cnt * 100.0, 1) if cnt > 0 else 0.0

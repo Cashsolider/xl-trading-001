@@ -24,8 +24,13 @@ from core.strategy import TailStrategyEngine
 from core.verifier import SignalVerifier
 
 
-def run_scan_flow(top_n: int, auto_save: bool = True, check_trading_day: bool = True) -> None:
-    """执行 14:30 尾盘扫盘流程"""
+def run_scan_flow(
+    top_n: int,
+    auto_save: bool = True,
+    check_trading_day: bool = True,
+    confirm_minutes: int = Config.BUY_CONFIRM_MINUTES,
+) -> None:
+    """执行 14:50 尾盘扫盘流程（含买入延迟确认）"""
     engine = TailStrategyEngine()
     verifier = engine.verifier
     notifier = Notifier()
@@ -33,7 +38,12 @@ def run_scan_flow(top_n: int, auto_save: bool = True, check_trading_day: bool = 
     # 扫盘前先检查并补算遗留的历史持仓，保证账本统计口径完整
     verifier.verify_pending_signals()
 
-    res = engine.run_strategy(top_n=top_n, auto_save=auto_save, check_trading_day=check_trading_day)
+    res = engine.run_strategy(
+        top_n=top_n,
+        auto_save=auto_save,
+        check_trading_day=check_trading_day,
+        confirm_minutes=confirm_minutes,
+    )
     print(f"[SCAN] {res['message']} (耗时 {res['elapsed']}s)")
 
     if not res["is_trading_day"]:
@@ -105,7 +115,8 @@ def main() -> None:
     parser.add_argument("--history", action="store_true", help="查看模拟账本记录与净值统计")
     parser.add_argument("--test-notify", action="store_true", help="测试 Email / Telegram 推送")
     parser.add_argument("--top", type=int, default=Config.MAX_TOP_PICKS, help=f"入选标的数量 (默认 {Config.MAX_TOP_PICKS})")
-    parser.add_argument("--force", action="store_true", help="忽略交易日检查强制扫描（仅调试使用）")
+    parser.add_argument("--force", action="store_true", help="忽略交易日检查强制扫描（仅调试使用，跳过延迟等待）")
+    parser.add_argument("--no-wait", action="store_true", help="跳过买入 5 分钟延迟确认直接出结果")
     args = parser.parse_args()
 
     if args.test_notify:
@@ -114,8 +125,10 @@ def main() -> None:
         body = (
             f"{Config.STRATEGY_NAME} 推送通道测试成功！\n"
             f"选股条件: 总市值 {Config.MIN_TOTAL_MV_YI}~{Config.MAX_TOTAL_MV_YI} 亿 | "
-            f"换手率 {Config.MIN_TURNOVER}~{Config.MAX_TURNOVER}% | 股价 {Config.MIN_PRICE}~{Config.MAX_PRICE} 元\n"
-            f"风控配置: 前收 {Config.HARD_STOP_LOSS * 100:.1f}% 止损 | 10:00 未封板卖出 | 摩擦成本 {Config.FRICTION_COST * 100:.2f}%"
+            f"换手率 {Config.MIN_TURNOVER}~{Config.MAX_TURNOVER}% | 股价 {Config.MIN_PRICE}~{Config.MAX_PRICE} 元 | "
+            f"涨幅 {Config.MIN_PCT_CHG}~{Config.MAX_PCT_CHG}%\n"
+            f"风控配置: 成本 {Config.HARD_STOP_LOSS * 100:.1f}% 止损（开盘 {Config.OPEN_CRASH_STOP_LOSS * 100:.1f}% 熔断） | "
+            f"10:00 未封板卖出 | 摩擦成本 {Config.FRICTION_COST * 100:.2f}%"
         )
         ok = notifier.send_all(title, body)
         if not ok:
@@ -135,7 +148,13 @@ def main() -> None:
         return
 
     # 默认或 --scan 均执行尾盘扫盘
-    run_scan_flow(top_n=args.top, auto_save=not args.force, check_trading_day=not args.force)
+    confirm_mins = 0 if (args.force or args.no_wait) else Config.BUY_CONFIRM_MINUTES
+    run_scan_flow(
+        top_n=args.top,
+        auto_save=not args.force,
+        check_trading_day=not args.force,
+        confirm_minutes=confirm_mins,
+    )
 
 
 if __name__ == "__main__":
