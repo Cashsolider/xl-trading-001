@@ -48,8 +48,8 @@ class Config:
     # ==================== 2. 核心选股与量价过滤条件 ====================
     MIN_TOTAL_MV_YI: float = _env_float("MIN_TOTAL_MV_YI", 50.0)   # 最低总市值（亿元）
     MAX_TOTAL_MV_YI: float = _env_float("MAX_TOTAL_MV_YI", 220.0)  # 最高总市值（亿元）
-    MIN_TURNOVER: float = _env_float("MIN_TURNOVER", 3.0)          # 最低换手率（%）
-    MAX_TURNOVER: float = _env_float("MAX_TURNOVER", 9.0)          # 最高换手率（%），避开15~19%高位派发股
+    MIN_TURNOVER: float = _env_float("MIN_TURNOVER", 15.0)         # 最低换手率（%）
+    MAX_TURNOVER: float = _env_float("MAX_TURNOVER", 20.0)         # 最高换手率（%），目标 15% 左右换手股
     MIN_PRICE: float = _env_float("MIN_PRICE", 4.0)                # 最低股价（元）
     MAX_PRICE: float = _env_float("MAX_PRICE", 18.0)               # 最高股价（元）
 
@@ -66,9 +66,9 @@ class Config:
     MAX_TOP_PICKS: int = _env_int("MAX_TOP_PICKS", 3)
 
     # ==================== 3. 资金仓位、盯盘与风控参数 ====================
-    # 初始本金（默认 50,000 元）与单笔订单交易金额上限（默认 5,000 元）
+    # 初始本金（默认 50,000 元）与单笔订单交易金额上限（默认 10,000 元，即单票 20% 仓位）
     INITIAL_CAPITAL: float = _env_float("INITIAL_CAPITAL", 50000.0)
-    MAX_ORDER_AMOUNT: float = _env_float("MAX_ORDER_AMOUNT", 5000.0)
+    MAX_ORDER_AMOUNT: float = _env_float("MAX_ORDER_AMOUNT", 10000.0)
     # 止损基准：相对买入成本（连板后抬高至 max(buy_price, prev_close)）的跌幅阈值（默认 -4.5%）
     HARD_STOP_LOSS: float = _env_float("HARD_STOP_LOSS", -0.045)
     # 开盘跳空极端熔断止损线（09:30~09:35 缓冲期内仅跌破此线才立即砍仓）
