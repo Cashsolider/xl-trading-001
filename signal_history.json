@@ -368,19 +368,19 @@
     "turnover": 18.05,
     "pct_at_signal": 3.11,
     "amount_yi": 9.47,
-    "status": "HOLDING",
+    "status": "CLOSED",
     "holding_days": 1,
     "last_checked_date": "2026-12-16",
     "last_close": 9.62,
     "seal_dates": [],
-    "exit_date": null,
-    "exit_time": null,
-    "exit_price": null,
-    "exit_reason": null,
-    "raw_pnl_pct": null,
+    "exit_date": "2026-12-17",
+    "exit_time": "2026-12-17 09:35:05",
+    "exit_price": 9.05,
+    "exit_reason": "盘中触及基准 9.62 元的 -4.5% 止损线 (9.19 元)",
+    "raw_pnl_pct": -5.93,
     "friction_pct": 0.3,
-    "net_pnl_pct": null,
-    "outcome": null,
-    "outcome_desc": "待次日早盘 10:00 守卫验证"
+    "net_pnl_pct": -6.23,
+    "outcome": "LOSS",
+    "outcome_desc": "🔴 盘中触及基准 9.62 元的 -4.5% 止损线 (9.19 元) | 买 9.62 → 卖 9.05 | 毛收益 -5.93% / 扣费净收益 -6.23%"
   }
 ]
